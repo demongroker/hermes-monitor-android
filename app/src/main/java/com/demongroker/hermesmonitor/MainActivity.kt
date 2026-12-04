@@ -59,6 +59,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var setupStatus: TextView
     private lateinit var errorMessage: TextView
     private lateinit var settingsButton: ImageButton
+    private lateinit var tasksButton: TextView
+
+    /** The shared task bridge (tailnet only). Swapped in as a second view. */
+    private val bridgeUrl = "http://100.105.81.82:8787/"
+    private var showingTasks = false
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* no-op */ }
@@ -94,6 +99,8 @@ class MainActivity : AppCompatActivity() {
         configureWebView()
 
         settingsButton.setOnClickListener { showSetup(prefill = true) }
+        tasksButton = findViewById(R.id.tasksButton)
+        tasksButton.setOnClickListener { toggleTasks() }
         cancelSetupButton.setOnClickListener { showDashboard(load = false) }
         connectButton.setOnClickListener { attemptConnect() }
         findViewById<Button>(R.id.retryButton).setOnClickListener {
@@ -105,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    showingTasks -> toggleTasks()
                     setupView.visibility == View.VISIBLE && store.isConfigured ->
                         showDashboard(load = false)
                     webView.visibility == View.VISIBLE && webView.canGoBack() -> webView.goBack()
@@ -164,10 +172,13 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 val baseHost = Uri.parse(store.baseUrl).host
-                // External links leave the app; same-host navigation stays inside.
-                if (request.isForMainFrame && uri.host != null &&
-                    !uri.host.equals(baseHost, ignoreCase = true)
-                ) {
+                val bridgeHost = Uri.parse(bridgeUrl).host
+                // External links leave the app; the dashboard and the task bridge
+                // are both first-party and stay inside the WebView.
+                val firstParty = uri.host != null &&
+                    (uri.host.equals(baseHost, ignoreCase = true) ||
+                        uri.host.equals(bridgeHost, ignoreCase = true))
+                if (request.isForMainFrame && uri.host != null && !firstParty) {
                     openExternally(uri)
                     return true
                 }
@@ -244,11 +255,28 @@ class MainActivity : AppCompatActivity() {
         setupStatus.text = ""
     }
 
+    /**
+     * Swap the WebView between the Mission Control dashboard and the task bridge.
+     * Both are plain web UIs, so one WebView serves both — no second network stack,
+     * no duplicate auth: the bridge authorises by tailnet address.
+     */
+    private fun toggleTasks() {
+        showingTasks = !showingTasks
+        if (showingTasks) {
+            tasksButton.text = "Monitor"
+            webView.loadUrl(bridgeUrl)
+        } else {
+            tasksButton.text = "Tasks"
+            webView.loadUrl(store.baseUrl)
+        }
+    }
+
     private fun showDashboard(load: Boolean) {
         setupView.visibility = View.GONE
         errorView.visibility = View.GONE
         webView.visibility = View.VISIBLE
         settingsButton.visibility = View.VISIBLE
+        tasksButton.visibility = View.VISIBLE
         triggerImmediateAlertCheck()
         if (load) {
             lifecycleScope.launch {
